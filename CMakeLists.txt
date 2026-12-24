@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(NexusUI VERSION 0.5.0 LANGUAGES CXX)
+# Match the static MSVC runtime selected by GDIEngine.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 option(NEXUS_UI_BUILD_DEMO "Build the simulated demo" OFF)
 option(NEXUS_UI_BUILD_PAGES "Build the shared page window (needs controls and window)" OFF)
 if(NOT TARGET GDIEngine)
