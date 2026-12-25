@@ -41,6 +41,8 @@ public:
             px(x),px(y),px(w),px(h),panel,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
             GetModuleHandleW(nullptr),nullptr,dark_ui::theme);
         if(!c)throw std::runtime_error("Page control");
+        if(kind==gdi_engine::NativeHostKind::Button)gdi_engine::attach_native_control(c,L"BUTTON",style);
+        if(kind==gdi_engine::NativeHostKind::Edit)gdi_engine::attach_native_control(c,L"EDIT",style);
         SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);return c;
     }
     HWND label(const wchar_t*t,int x,int y,int w,int h=20,DWORD style=0){return add(gdi_engine::NativeHostKind::Label,t,style,x,y,w,h);}

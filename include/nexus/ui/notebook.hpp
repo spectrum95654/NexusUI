@@ -3,6 +3,7 @@
 #include "page_layout.hpp"
 #include "module_tile.hpp"
 #include "about.hpp"
+#include "windows_theme.hpp"
 #include <GDIWindow.hpp>
 #include <GDIList.hpp>
 #include <algorithm>
@@ -17,9 +18,14 @@ public:
         std::function<int()> height;
         std::function<void(bool)> visible;
         std::function<void()> refresh;
+        std::function<void()> create;
+        unsigned poll_ms=1000;
     };
     std::vector<Section> sections;
     std::function<void()> closing;
+    std::function<void()> display_changed;
+    int *session_page=nullptr; // Borrowed, process lifetime. Never persisted.
+    std::function<bool(bool)> change_theme=windows_theme::write;
     std::function<bool()> dismiss_on_blur;
     gdi_engine::ActionIconPainter about_emblem=nullptr;
     HWND handle()const{return window_;}
@@ -32,7 +38,7 @@ public:
         if(sections.empty()||sections.size()>6)return false;
         title_=title;
         WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=procedure;wc.lpszClassName=L"NexusUI.Notebook";
-        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101));if(!wc.hIcon)wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         if(!CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,title,WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,
             CW_USEDEFAULT,CW_USEDEFAULT,618,450,nullptr,nullptr,instance,this))return false;
@@ -61,12 +67,35 @@ public:
         auto &s=sections.at(index);s.pane=pane;s.height=[height]{return height;};s.visible=std::move(visible);
         ShowWindow(pane,SW_HIDE);
     }
-    void show(){if(!is_open())return;if(!IsWindowVisible(window_)){select(selected_);ShowWindow(window_,SW_SHOW);
+    void show(){if(!is_open())return;if(!IsWindowVisible(window_)){select(session_page && *session_page>=0 && *session_page<static_cast<int>(sections.size())?*session_page:0);ShowWindow(window_,SW_SHOW);
             refresh();SetTimer(window_,1,1000,nullptr);}else ShowWindow(window_,SW_RESTORE);SetForegroundWindow(window_);}
     void close(){if(is_open())DestroyWindow(window_);}
-    bool translate(MSG&m){return is_open()&&IsDialogMessageW(window_,&m);}
+    bool translate(MSG&m){
+        if(!is_open() || (m.hwnd!=window_&&!IsChild(window_,m.hwnd)))return false;
+        if(m.message==WM_KEYDOWN && m.wParam==VK_ESCAPE){
+            PostMessageW(window_,WM_CLOSE,0,0);
+            return true;
+        }
+        gdi_engine::update_focus_input(m);
+        const bool handled=IsDialogMessageW(window_,&m)!=FALSE;
+        if(is_open() && m.message==WM_KEYDOWN && m.wParam==VK_TAB){
+            HWND focus=GetFocus();
+            if(focus && sections[selected_].pane && IsChild(sections[selected_].pane,focus)){
+                RECT r{},client{};GetWindowRect(focus,&r);GetClientRect(window_,&client);
+                MapWindowPoints(nullptr,window_,reinterpret_cast<POINT*>(&r),2);
+                int top=MulDiv(layout::panel_top,dpi_,96);
+                if(r.top<top)scroll(scroll_+r.top-top);
+                else if(r.bottom>client.bottom)scroll(scroll_+r.bottom-client.bottom);
+            }
+        }
+        return handled;
+    }
     void refresh(){if(!is_open()||IsIconic(window_))return;
-        if(selected_<static_cast<int>(sections.size())&&sections[selected_].refresh)sections[selected_].refresh();
+        refresh_clock();
+        if(sections[selected_].refresh)sections[selected_].refresh();
+        next_poll_=GetTickCount64()+sections[selected_].poll_ms;
+    }
+    void refresh_clock(){
         SYSTEMTIME time{};GetLocalTime(&time);wchar_t t[6]{};swprintf_s(t,L"%02u:%02u",time.wHour,time.wMinute);header_.set_right_text(t,48);}
     void fit(){if(!is_open())return;
         int height=104+(selected_<static_cast<int>(sections.size())&&sections[selected_].height?sections[selected_].height():350);
@@ -93,12 +122,37 @@ public:
         if(scrolling)SetScrollInfo(window_,SB_VERT,&info,TRUE);
         place_pane();
         header_.place(MulDiv(618,dpi_,96),dpi_);
-        for(unsigned i=0;i<tiles_.size();++i)MoveWindow(tiles_[i],MulDiv(16+98*i,dpi_,96),MulDiv(32,dpi_,96),MulDiv(96,dpi_,96),MulDiv(66,dpi_,96),TRUE);
+        const int count=static_cast<int>(tiles_.size());
+        for(int i=0;i<count;++i){
+            const int x=MulDiv(16+588*i/count,dpi_,96);
+            const int right=MulDiv(14+588*(i+1)/count,dpi_,96);
+            MoveWindow(tiles_[i],x,MulDiv(32,dpi_,96),right-x,MulDiv(66,dpi_,96),TRUE);
+        }
     }
 private:
     HWND window_{};HFONT font_{};int dpi_=96,selected_=0,scroll_=0;bool dark_=false;
     static constexpr UINT check_focus=WM_APP+431;
-    bool armed_=false,pending_=false;
+    bool armed_=false,pending_=false,active_=false;
+    ULONGLONG next_poll_=0;
+    std::wstring context_,notice_;
+    int priority_=0;
+    void status(UINT message,const wchar_t* value){
+        using Kind=gdi_engine::NoticeKind;
+        std::wstring str=value?value:L"";
+        if(message==WM_APP+117){
+            context_=str;
+            if(!priority_)header_.set_status(Kind::Info,context_.c_str());
+            return;
+        }
+        int rank=str.empty()?0:str.find(L"Error")!=str.npos?4:
+            str.find(L"No se")!=str.npos||str.find(L"denegó")!=str.npos?3:
+            str.find(L"aplicad")!=str.npos||str.find(L"guardad")!=str.npos?2:1;
+        if(rank && rank<priority_)return;
+        KillTimer(window_,2);priority_=rank;notice_=str;
+        header_.set_status(rank==4?Kind::Error:rank==3?Kind::Warning:rank==2?Kind::Success:Kind::Info,
+            rank?notice_.c_str():context_.c_str());
+        if(rank)SetTimer(window_,2,4500,nullptr);
+    }
     bool can_dismiss()const{
         return armed_ && IsWindowVisible(window_) && IsWindowEnabled(window_) &&
             (!dismiss_on_blur || dismiss_on_blur());
@@ -113,7 +167,13 @@ private:
     void theme(){dark_ui::set_theme(dark_);gdi_engine::set_window_theme(window_,dark_);gdi_engine::set_container_background(window_,dark_ui::bg);
         gdi_engine::apply_window_frame(window_,dark_);header_.set_dark(dark_);RedrawWindow(window_,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);}
     void select(int n){if(n<0||n>=static_cast<int>(sections.size()))return;
-        if(sections[selected_].visible)sections[selected_].visible(false);
+        if(active_&&selected_==n)return;
+        if(!sections[n].pane&&sections[n].create)sections[n].create();
+        if(!sections[n].pane)throw std::runtime_error("Missing page");
+        if(active_&&sections[selected_].visible)sections[selected_].visible(false);
+        active_=true;
+        if(session_page)*session_page=n;
+        context_.clear();status(WM_APP+27,L"");
         selected_=n;scroll_=0;
         for(unsigned i=0;i<sections.size();++i)if(sections[i].pane)ShowWindow(sections[i].pane,static_cast<int>(i)==n?SW_SHOW:SW_HIDE);
         if(sections[n].visible)sections[n].visible(true);
@@ -123,8 +183,9 @@ private:
     static LRESULT CALLBACK procedure(HWND h,UINT m,WPARAM w,LPARAM l){
         if(m==WM_NCCREATE){auto s=static_cast<Notebook*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);s->window_=h;SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(s));}
         auto s=reinterpret_cast<Notebook*>(GetWindowLongPtrW(h,GWLP_USERDATA));if(!s)return DefWindowProcW(h,m,w,l);
-        LRESULT r{};if(gdi_engine::window_frame_message(h,m,w,l,r))return r;
+        LRESULT r{};if(gdi_engine::window_frame_message(h,m,w,l,r))return m==WM_NCHITTEST&&r==HTCAPTION?HTCLIENT:r;
         try {
+            if((m==WM_NCLBUTTONDOWN&&w==HTCAPTION)||(m==WM_SYSCOMMAND&&(w&0xfff0)==SC_MOVE))return 0;
             if(m==WM_ACTIVATE && LOWORD(w)!=WA_INACTIVE)s->armed_=true;
             if((m==WM_ACTIVATE && LOWORD(w)==WA_INACTIVE)||(m==WM_ACTIVATEAPP&&!w)){
                 if(!s->pending_&&s->can_dismiss())s->pending_=PostMessageW(h,check_focus,0,0)!=FALSE;
@@ -137,7 +198,8 @@ private:
             }
             if(m==WM_COMMAND && HIWORD(w)==BN_CLICKED){unsigned id=LOWORD(w);
                 if(id>=100&&id<100+s->sections.size()){s->select(id-100);return 0;}
-                if(id==900){s->dark_=!s->dark_;s->theme();return 0;}
+                if(id==900){if(!s->change_theme||s->change_theme(!s->dark_)){s->dark_=!s->dark_;s->theme();}
+                    else s->header_.set_status(gdi_engine::NoticeKind::Warning,L"No se pudo cambiar el tema de Windows");return 0;}
                 if(id==901){
                     using Line=gdi_engine::AboutLine;
                     const Line lines[]={{L"Control integral. Eficiencia nativa.",14,Line::Tone::Accent},
@@ -158,8 +220,16 @@ private:
                 RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
                 return 0;
             }
-            if(m==WM_APP+27||m==WM_APP+117){s->header_.set_status(gdi_engine::NoticeKind::Info,reinterpret_cast<const wchar_t*>(l));return 0;}
-            if(m==WM_TIMER){s->refresh();return 0;}
+            if(m==WM_APP+27||m==WM_APP+117){s->status(m,reinterpret_cast<const wchar_t*>(l));return 0;}
+            if(m==WM_TIMER && w==2){s->status(WM_APP+27,L"");return 0;}
+            if(m==WM_TIMER && w==1){
+                if(s->sections[s->selected_].poll_ms && GetTickCount64()>=s->next_poll_)s->refresh();
+                else s->refresh_clock();
+                return 0;
+            }
+            if(m==WM_TIMECHANGE){s->refresh_clock();return 0;}
+            if(m==WM_DISPLAYCHANGE){if(s->display_changed)s->display_changed();s->fit();if(s->active_)s->refresh();return 0;}
+            if(m==WM_POWERBROADCAST && w==PBT_APMSUSPEND){PostMessageW(h,WM_CLOSE,0,0);return TRUE;}
             if(m==WM_VSCROLL){SCROLLINFO info{sizeof(info),SIF_ALL};GetScrollInfo(h,SB_VERT,&info);int pos=s->scroll_;
                 switch(LOWORD(w)){case SB_LINEUP:pos-=32;break;case SB_LINEDOWN:pos+=32;break;
                 case SB_PAGEUP:pos-=info.nPage;break;case SB_PAGEDOWN:pos+=info.nPage;break;

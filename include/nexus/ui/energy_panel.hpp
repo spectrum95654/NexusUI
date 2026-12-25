@@ -18,17 +18,20 @@ public:
         std::array<Values,7> presets{};
         std::array<const wchar_t*,9> names{};
         bool primary_only=false;
+        unsigned mask=(1u<<26)-1;
     } source;
     bool included(unsigned i) const {
-        return !source.primary_only || i==0 || i==2 || i==4 || i==6 || i==20 || i==21;
+        return !source.primary_only || (i<20 && i%2==0) || i==20 || i==21;
     }
 private:
-    static constexpr bool dynamic(unsigned i) {
+    bool dynamic(unsigned i) const {
+        if(source.primary_only)return false;
         return (i>=8 && i<12) || i==12 || i==14;
     }
+    bool supported(unsigned i) const {return dynamic(i)||(source.mask&(1u<<i));}
     bool matches(const Values &a,const Values &b) const {
         for (unsigned i=0;i<a.size();++i)
-            if (included(i) && !dynamic(i) && a[i]!=b[i]) return false;
+            if (included(i) && supported(i) && !dynamic(i) && a[i]!=b[i]) return false;
         return true;
     }
     static std::optional<unsigned> percent_text(std::wstring_view s) {
@@ -41,10 +44,10 @@ private:
         if(n>100) return {};
         return n;
     }
-    static bool valid(const Values &v) {
+    bool valid(const Values &v) const {
         for(unsigned i=0;i<26;++i) if(v[i]>(i<20?100u:i<22?6u:5u)) return false;
         for(unsigned i=0;i<4;++i)
-            if(!v[4+i] || v[i]>v[4+i] || (!dynamic(12+i) && v[12+i]>v[16+i])) return false;
+            if(!v[4+i] || v[i]>v[4+i] || (included(12+i) && !dynamic(12+i) && v[12+i]>v[16+i])) return false;
         return true;
     }
     HWND combo{}, reset{}, apply_button{};
@@ -54,9 +57,9 @@ private:
     HFONT font{};
     int dpi = 96;
     Settings config{};
-    Values defaults{};
+    Values defaults{},active_values{};
     bool ready = false, defaults_valid = false;
-    unsigned selected = 0;
+    unsigned selected = 0,loaded_selection=0;
     static constexpr UINT_PTR live_timer = 760;
 
     int px(int n) const {
@@ -104,13 +107,13 @@ private:
     }
 
     Values displayed() const {
-        return selected == 0  ? defaults
+        return selected == 0  ? (defaults_valid?defaults:active_values)
                : selected < 7 ? source.presets[selected]
                               : config.custom[selected - 7];
     }
 
     bool editable(unsigned i) const noexcept {
-        return ready && selected >= 7 && !dynamic(i);
+        return ready && selected >= 7 && supported(i) && !dynamic(i);
     }
 
     // The values remain in the original HWNDs for reads and writes. In locked mode
@@ -128,7 +131,8 @@ private:
             const auto kind = dynamic(i) ? gdi_engine::ReadonlyValueKind::Dynamic
                                                       : gdi_engine::ReadonlyValueKind::Preset;
             wchar_t value[128]{};
-            if (i < 20)
+            if(!supported(i))value[0]=L'—';
+            else if (i < 20)
                 GetWindowTextW(fields[i], value, 128);
             else {
                 auto index = SendMessageW(fields[i], CB_GETCURSEL, 0, 0);
@@ -141,9 +145,9 @@ private:
             gdi_engine::readonly_value_colors(t, dark, gdi_engine::ReadonlyValueKind::Dynamic).ink;
         const auto preset_ink =
             gdi_engine::readonly_value_colors(t, dark, gdi_engine::ReadonlyValueKind::Preset).ink;
-        if(!source.primary_only) c.text({px(190), px(buttons_y), px(310), px(buttons_y + 26)}, L"Dinámico", font, live_ink,
+        if(!source.primary_only) c.text({px(190), px(button_top()), px(310), px(button_top() + 26)}, L"Dinámico", font, live_ink,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        c.text({px(310), px(buttons_y), px(428), px(buttons_y + 26)}, L"Predefinido", font, preset_ink,
+        c.text({px(310), px(button_top()), px(428), px(button_top() + 26)}, L"Predefinido", font, preset_ink,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 
@@ -156,10 +160,10 @@ private:
             if (!dynamic(i)) {
                 if (i < 20)
                     SetWindowTextW(fields[i],
-                                   selected == 0 && !defaults_valid ? L"" : std::to_wstring(v[i]).c_str());
+                                   !ready ? L"" : std::to_wstring(v[i]).c_str());
                 else
                     SendMessageW(fields[i], CB_SETCURSEL,
-                                 selected == 0 && !defaults_valid ? static_cast<WPARAM>(-1) : v[i], 0);
+                                 !ready ? static_cast<WPARAM>(-1) : v[i], 0);
             }
             gdi_engine::set_native_enabled(fields[i], enabled);
             gdi_engine::set_native_visible(fields[i], enabled);
@@ -178,7 +182,7 @@ private:
         if (selected < 7)
             return v;
         for (unsigned i = 0; i < 26; ++i) {
-            if (!included(i) || dynamic(i))
+            if (!included(i) || !supported(i) || dynamic(i))
                 continue;
             if (i < 20) {
                 wchar_t b[16]{};
@@ -213,7 +217,7 @@ private:
         } else if (code == 2 && notification == BN_CLICKED && selected >= 7 && defaults_valid) {
             config.custom[selected - 7] = defaults;
             populate();
-        } else if (code == 3 && notification == BN_CLICKED && ready) {
+        } else if (code == 3 && notification == BN_CLICKED && ready && (selected!=0||defaults_valid)) {
             auto v = collect();
             auto next = config;
             next.selected = selected;
@@ -221,6 +225,7 @@ private:
                 next.custom[selected - 7] = v;
             source.apply(v,next);
             config = next;
+            active_values=v;loaded_selection=selected;
             ui_status::show(panel, L"Perfil energético aplicado");
         }
     }
@@ -272,6 +277,8 @@ public:
                          buttons_y = first_row + 8 * row_step;
     static constexpr int height = buttons_y + 26 + gap;
 
+    int panel_height()const{return source.primary_only?height-24-2*row_step:height;}
+    int button_top()const{return panel_height()-26-gap;}
     void create(HWND parent, HFONT f, int d, int top) {
         if (!source.load || !source.live || !source.read || !source.apply) throw std::logic_error("Energy bindings");
         defaults=source.presets[0];
@@ -286,7 +293,7 @@ public:
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
             throw std::runtime_error("CPU panel class");
         panel = CreateWindowExW(WS_EX_CONTROLPARENT, wc.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN, 0,
-                                px(top), px(618), px(height), parent, nullptr,
+                                px(top), px(618), px(panel_height()), parent, nullptr,
                                 wc.hInstance, this);
         if (!panel)
             throw std::runtime_error("CPU panel");
@@ -323,8 +330,8 @@ public:
         const wchar_t *sched[] = {L"Todos",  L"Solo P",     L"Preferir P",
                                   L"Solo E", L"Preferir E", L"Automático"};
         for (int r = 0; r < 8; ++r) {
-            if(source.primary_only && r!=0 && r!=1 && r!=5) continue;
-            int y = first_row + (source.primary_only && r==5 ? 2:r) * row_step;
+            if(source.primary_only && r>=6) continue;
+            int y = first_row - (source.primary_only?24:0) + r * row_step;
             add(L"STATIC", names[r], SS_RIGHT, 16, y, label_width, 23);
             if (r < 5)
                 for (int j = 0; j < 4; ++j) {
@@ -353,23 +360,35 @@ public:
                                      reinterpret_cast<LPARAM>(r == 5 ? boost[k] : sched[k]));
                 }
         }
-        reset = add(L"BUTTON", L"Restablecer", WS_TABSTOP, 16, buttons_y, 170, 26, 2);
-        apply_button = add(L"BUTTON", L"Aplicar cambios", WS_TABSTOP, 432, buttons_y, 170, 26, 3);
+        reset = add(L"BUTTON", L"Restablecer", WS_TABSTOP, 16, button_top(), 170, 26, 2);
+        apply_button = add(L"BUTTON", L"Aplicar cambios", WS_TABSTOP, 432, button_top(), 170, 26, 3);
         gdi_engine::set_action_presentation(reset, dark_ui::action_presentation<dark_ui::PG::ActionReset>());
         gdi_engine::set_action_presentation(apply_button,
                                             dark_ui::action_presentation<dark_ui::PG::ActionCheck>());
     }
 
+    void sync_external(){
+        if(!ready || !panel || !IsWindowVisible(panel) || SendMessageW(combo,CB_GETDROPPEDSTATE,0,0))return;
+        auto latest=source.read(false);
+        if(matches(latest,active_values))return;
+        if(selected>=7 || selected!=loaded_selection){
+            ui_status::show(panel,L"El plan cambió. Se conserva la edición actual.");
+            active_values=latest;
+            return;
+        }
+        show(true);
+    }
     void show(bool visible) {
         if (!panel)
             return;
-        if (visible && !IsWindowVisible(panel)) {
+        if (visible) {
             ready = false;
             defaults_valid = false;
             try {
                 config = source.load();
                 if (config.selected >= 9) config.selected=0;
                 auto current = source.read(false);
+                active_values=current;
                 try {
                     defaults = source.read(true);
                     defaults_valid = true;
@@ -388,6 +407,7 @@ public:
                 }
                 if (!matched)
                     ui_status::show(panel, L"El plan activo no coincide con un perfil guardado");
+                loaded_selection=selected;
                 ready = true;
             } catch (...) {
                 ui_status::show(panel, L"Parámetros de energía no disponibles");
@@ -398,7 +418,7 @@ public:
         ShowWindow(panel, visible ? SW_SHOW : SW_HIDE);
         if (visible) {
             refresh_live();
-            SetTimer(panel, live_timer, 2000, nullptr);
+            if(!source.primary_only)SetTimer(panel, live_timer, 2000, nullptr);
         } else
             KillTimer(panel, live_timer);
     }

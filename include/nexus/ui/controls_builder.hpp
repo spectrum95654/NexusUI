@@ -6,6 +6,11 @@ inline constexpr int wifi_id=1101, bt_id=1102, touch_id=1103, mic_id=1104, brigh
  output_id=1111, input_id=1112, performance_id=1113, drr_id=1114, devices_id=1115,
  audio_advanced_id=1116, taskbar_id=1117, night_id=1118, energy_id=1119;
 // Extracted from the stable PredatorNative Controls panel.
+template<class View> void place_performance_buttons(View& v) {
+    const int y=v.height()-42;
+    gdi_engine::place(v.performance,v.px(16),v.px(y),v.px(290),v.px(30));
+    gdi_engine::place(v.devices,v.px(312),v.px(y),v.px(290),v.px(30));
+}
 template<class View> void build_controls(View& v) {
         // Approved design: one battery surface with eight icon-only buttons,
         // two compact display/audio columns, expandable two-by-two performance.
@@ -61,7 +66,7 @@ template<class View> void build_controls(View& v) {
         v.input = v.combo(input_id, 349, v.combo2_y, 241);
         v.performance = v.button(L"Rendimiento", performance_id, 16, v.perf_y, 290, gdi_engine::Glyph::Activity);
         v.devices = v.button(L"Dispositivos conectados", devices_id, 312, v.perf_y, 290, gdi_engine::Glyph::Usb);
-        const int mx[] = {29, 315, 29, 315}, my[] = {v.metrics_y, v.metrics_y, v.metrics2_y, v.metrics2_y};
+        const int mx[] = {29, 315, 29, 315}, my[] = {v.metrics_y-30, v.metrics_y-30, v.metrics2_y-30, v.metrics2_y-30};
         for (int i = 0; i < 4; ++i) {
             v.metric_values[i] = v.label(L"—", mx[i] + 123, my[i], 150, 22, SS_RIGHT);
             v.metric_bars[i] = v.progress(1130 + i, mx[i], my[i] + 25, 273, 6);
@@ -69,7 +74,7 @@ template<class View> void build_controls(View& v) {
             ShowWindow(v.metric_bars[i], SW_HIDE);
         }
         for (int i = 0; i < 3; ++i) {
-            v.temperatures[i] = v.label(L"—", i == 0 ? 50 : i == 1 ? 241 : 430, v.temps_y, 155, 24);
+            v.temperatures[i] = v.label(L"—", i == 0 ? 50 : i == 1 ? 241 : 430, v.temps_y-30, 155, 24);
             ShowWindow(v.temperatures[i], SW_HIDE);
         }
 }

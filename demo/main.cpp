@@ -91,7 +91,7 @@ struct Demo {
             case brightness_id:state.brightness=value;break;case volume_id:state.volume=value;break;case mute_id:state.muted=!state.muted;break;
             case project_id:state.projection=value;break;case output_id:state.output=value;break;case input_id:state.input=value;break;
             case hz_id:state.frequencies={L"60 Hz",L"120 Hz",L"165 Hz",L"240 Hz"};state.refresh_rate=value<0?3:value;break;
-            case power_id:MessageBoxW(window.handle(),L"En esta demostración las acciones de alimentación se simulan.",L"Alimentación",MB_OK);break;}};
+            case power_id:MessageBoxW(window.handle(),value==1?L"Suspender · Simulación":value==2?L"Apagar · Simulación":L"Reiniciar · Simulación",L"Alimentación",MB_OK);break;}};
         controls.devices_action=[this]{simulated::DeviceProvider provider;nexus::ui::devices::show(controls.devices,provider,window.font());};
         controls.advanced_audio_action=[this]{nexus::ui::advanced_audio::show<simulated::AudioProvider>(controls.audio_advanced,window.font());};
         controls.create(window.handle(),window.font(),window.dpi());window.attach(0,controls);
