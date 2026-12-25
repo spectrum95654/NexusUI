@@ -1,5 +1,6 @@
 #pragma once
 #include "native_page.hpp"
+#include "page_layout.hpp"
 #include "module_tile.hpp"
 #include "about.hpp"
 #include <GDIWindow.hpp>
@@ -19,6 +20,8 @@ public:
     };
     std::vector<Section> sections;
     std::function<void()> closing;
+    std::function<bool()> dismiss_on_blur;
+    gdi_engine::ActionIconPainter about_emblem=nullptr;
     HWND handle()const{return window_;}
     HFONT font()const{return font_;}
     int dpi()const{return dpi_;}
@@ -31,7 +34,7 @@ public:
         WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=procedure;wc.lpszClassName=L"NexusUI.Notebook";
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        if(!CreateWindowExW(0,wc.lpszClassName,title,WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,
+        if(!CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,title,WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,
             CW_USEDEFAULT,CW_USEDEFAULT,618,450,nullptr,nullptr,instance,this))return false;
         dpi_=static_cast<int>(GetDpiForWindow(window_));dark_=gdi_engine::system_prefers_dark();theme();
         font_=gdi_engine::create_font(dpi_,dark_ui::text_px);if(!font_){close();return false;}
@@ -69,30 +72,37 @@ public:
         int height=104+(selected_<static_cast<int>(sections.size())&&sections[selected_].height?sections[selected_].height():350);
         RECT bounds{},client{};GetWindowRect(window_,&bounds);GetClientRect(window_,&client);
         const int nonclient_h=static_cast<int>(bounds.bottom-bounds.top-client.bottom);
-        const int nonclient_w=static_cast<int>(bounds.right-bounds.left-client.right);
         MONITORINFO monitor{sizeof(monitor)};
-        GetMonitorInfoW(MonitorFromWindow(window_,MONITOR_DEFAULTTONEAREST),&monitor);
+        if(!GetMonitorInfoW(MonitorFromWindow(window_,MONITOR_DEFAULTTONEAREST),&monitor))return;
         const int desired=MulDiv(height,dpi_,96);
-        int h=desired+nonclient_h,w=MulDiv(618,dpi_,96)+nonclient_w;
-        const int maxh=static_cast<int>(monitor.rcWork.bottom-monitor.rcWork.top)-24;
-        if(maxh>0)h=(std::min)(h,maxh);
-        int x=(std::max)(static_cast<int>(monitor.rcWork.left),static_cast<int>(bounds.left));
-        int y=(std::max)(static_cast<int>(monitor.rcWork.top),static_cast<int>(bounds.top));
-        if(y+h>monitor.rcWork.bottom)y=monitor.rcWork.bottom-h;
-        if(x+w>monitor.rcWork.right)x=monitor.rcWork.right-w;
-        bool scrolling=h<desired+nonclient_h;
+        const int gap=MulDiv(layout::edge_margin,dpi_,96);
+        const int maxh=(std::max)(1,static_cast<int>(monitor.rcWork.bottom-monitor.rcWork.top)-2*gap);
+        const int h=(std::min)(desired+nonclient_h,maxh);
+        const bool scrolling=h<desired+nonclient_h;
         ShowScrollBar(window_,SB_VERT,scrolling);
-        if(scrolling)w+=GetSystemMetricsForDpi(SM_CXVSCROLL,dpi_);else scroll_=0;
-        SetWindowPos(window_,nullptr,x,y,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
+        if(!scrolling)scroll_=0;
+        GetWindowRect(window_,&bounds);
+        GetClientRect(window_,&client);
+        const int w=MulDiv(layout::width,dpi_,96)+static_cast<int>(bounds.right-bounds.left-client.right);
+        const int x=layout::anchored_edge(monitor.rcWork.left,monitor.rcWork.right,w,gap);
+        const int y=layout::anchored_edge(monitor.rcWork.top,monitor.rcWork.bottom,h,gap);
+        SetWindowPos(window_,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE);
         const int viewport=(std::max)(1,h-nonclient_h-MulDiv(104,dpi_,96)),content=(std::max)(1,desired-MulDiv(104,dpi_,96));
         scroll_=(std::max)(0,(std::min)(scroll_,content-viewport));
         SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS};info.nMax=content-1;info.nPage=viewport;info.nPos=scroll_;
-        SetScrollInfo(window_,SB_VERT,&info,TRUE);place_pane();
+        if(scrolling)SetScrollInfo(window_,SB_VERT,&info,TRUE);
+        place_pane();
         header_.place(MulDiv(618,dpi_,96),dpi_);
         for(unsigned i=0;i<tiles_.size();++i)MoveWindow(tiles_[i],MulDiv(16+98*i,dpi_,96),MulDiv(32,dpi_,96),MulDiv(96,dpi_,96),MulDiv(66,dpi_,96),TRUE);
     }
 private:
     HWND window_{};HFONT font_{};int dpi_=96,selected_=0,scroll_=0;bool dark_=false;
+    static constexpr UINT check_focus=WM_APP+431;
+    bool armed_=false,pending_=false;
+    bool can_dismiss()const{
+        return armed_ && IsWindowVisible(window_) && IsWindowEnabled(window_) &&
+            (!dismiss_on_blur || dismiss_on_blur());
+    }
     std::wstring title_;std::vector<HWND> tiles_;gdi_engine::WindowHeader header_;
     void place_pane(){if(selected_>=static_cast<int>(sections.size()))return;auto pane=sections[selected_].pane;if(!pane)return;
         SetWindowPos(pane,nullptr,0,MulDiv(104,dpi_,96)-scroll_,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
@@ -107,19 +117,47 @@ private:
         selected_=n;scroll_=0;
         for(unsigned i=0;i<sections.size();++i)if(sections[i].pane)ShowWindow(sections[i].pane,static_cast<int>(i)==n?SW_SHOW:SW_HIDE);
         if(sections[n].visible)sections[n].visible(true);
-        for(auto c:tiles_)InvalidateRect(c,nullptr,FALSE);fit();refresh();}
+        fit();refresh();
+        RedrawWindow(window_,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    }
     static LRESULT CALLBACK procedure(HWND h,UINT m,WPARAM w,LPARAM l){
         if(m==WM_NCCREATE){auto s=static_cast<Notebook*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);s->window_=h;SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(s));}
         auto s=reinterpret_cast<Notebook*>(GetWindowLongPtrW(h,GWLP_USERDATA));if(!s)return DefWindowProcW(h,m,w,l);
         LRESULT r{};if(gdi_engine::window_frame_message(h,m,w,l,r))return r;
         try {
+            if(m==WM_ACTIVATE && LOWORD(w)!=WA_INACTIVE)s->armed_=true;
+            if((m==WM_ACTIVATE && LOWORD(w)==WA_INACTIVE)||(m==WM_ACTIVATEAPP&&!w)){
+                if(!s->pending_&&s->can_dismiss())s->pending_=PostMessageW(h,check_focus,0,0)!=FALSE;
+            }
+            if(m==check_focus){
+                s->pending_=false;
+                if(s->can_dismiss() && GetAncestor(GetForegroundWindow(),GA_ROOTOWNER)!=h)
+                    SendMessageW(h,WM_CLOSE,0,0);
+                return 0;
+            }
             if(m==WM_COMMAND && HIWORD(w)==BN_CLICKED){unsigned id=LOWORD(w);
                 if(id>=100&&id<100+s->sections.size()){s->select(id-100);return 0;}
                 if(id==900){s->dark_=!s->dark_;s->theme();return 0;}
-                if(id==901){const gdi_engine::AboutLine lines[]={{L"Interfaz nativa · Win32 · x64"},{L"NexusUI · GDIEngine"}};gdi_engine::AboutConfig cfg;cfg.title=s->title_.c_str();cfg.lines=lines;cfg.count=2;cfg.width=373;show_about(s->header_.button(1),cfg);return 0;}}
+                if(id==901){
+                    using Line=gdi_engine::AboutLine;
+                    const Line lines[]={{L"Control integral. Eficiencia nativa.",14,Line::Tone::Accent},
+                        {L"Desarrollado por Abel Elias Ledo Amachi"},
+                        {L"C++ nativo · Win32 · x64 · GDIEngine"},
+                        {L"a.ledo.amachi@gmail.com"},
+                        {L"Proyecto independiente, no afiliado a Acer.",11,Line::Tone::Muted}};
+                    gdi_engine::AboutConfig cfg;
+                    cfg.title=s->title_.c_str();cfg.lines=lines;cfg.count=5;cfg.width=373;
+                    cfg.emblem=s->about_emblem;
+                    show_about(s->header_.button(1),cfg);return 0;
+                }
+            }
             if(m==WM_DRAWITEM && l){auto &d=*reinterpret_cast<DRAWITEMSTRUCT*>(l);unsigned i=d.CtlID-100;
                 if(i<s->sections.size()){draw_module_tile(d,s->sections[i].icon,static_cast<int>(i)==s->selected_);return TRUE;}}
-            if(m==page_layout_message){s->fit();return 0;}
+            if(m==page_layout_message){
+                s->fit();
+                RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+                return 0;
+            }
             if(m==WM_APP+27||m==WM_APP+117){s->header_.set_status(gdi_engine::NoticeKind::Info,reinterpret_cast<const wchar_t*>(l));return 0;}
             if(m==WM_TIMER){s->refresh();return 0;}
             if(m==WM_VSCROLL){SCROLLINFO info{sizeof(info),SIF_ALL};GetScrollInfo(h,SB_VERT,&info);int pos=s->scroll_;

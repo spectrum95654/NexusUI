@@ -68,6 +68,12 @@ struct Demo {
     }
     void create(HINSTANCE instance){
         window.sections={{L"Controles",6},{L"Perfiles",3},{L"Refrigeración",1},{L"Iluminación",0},{L"Energía CPU",4},{L"Sistema",2}};
+        window.about_emblem=[](HDC dc,RECT r,COLORREF ink,COLORREF paper) noexcept {
+            gdi_engine::fill(dc,r,paper);
+            gdi_engine::draw_predator(dc,(r.left+r.right)/2,(r.top+r.bottom)/2,
+                (std::min)(r.right-r.left,r.bottom-r.top),
+                gdi_engine::PredatorGlyph::ExtraEmblem,ink,paper);
+        };
         if(!window.open(instance,L"NexusUI Demo · Simulación"))throw std::runtime_error("Window");
         state.battery=76;state.brightness=60;state.volume=55;state.projection=0;state.wifi=1;state.bluetooth=1;
         state.touchpad=1;state.microphone=1;state.taskbar=0;state.night=0;state.energy=0;
@@ -95,6 +101,9 @@ struct Demo {
                 else if(cooling.mode_selection==0)cooling.speeds[i]=40+wave/2;
                 cooling.rpm[i]=cooling.speeds[i]*60;}};
         cooling.create(window.handle(),window.font(),window.dpi());window.attach(2,cooling);
+        window.dismiss_on_blur=[this]{
+            return !cooling.menu_open && (window.current()!=2 || cooling.close_on_blur);
+        };
         cooling.apply_curve=[this](const auto&,const auto&){SendMessageW(window.handle(),WM_APP+27,0,reinterpret_cast<LPARAM>(L"Curva guardada en la simulación"));};
         lighting.create(window.handle(),window.font(),window.dpi());window.attach(3,lighting);
         energy.source.presets=presets;std::copy_n(names,9,energy.source.names.begin());

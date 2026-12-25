@@ -16,6 +16,7 @@ public:
     int mode_selection=0;std::array<int,2> speeds{45,40},rpm{2400,2100};std::array<bool,2> automatic{true,true};
     std::array<unsigned,3> temperatures{48,42,36};
     gdi_engine::TemperatureHistory history;
+    bool close_on_blur=false, menu_open=false;
     std::function<void()> read;
     std::function<void(int)> apply_mode;
     std::function<void(int,int,bool)> apply_speed;
@@ -63,7 +64,13 @@ public:
         if(id==724||id==725){auto i=id-724;if(apply_speed)apply_speed(i,speeds[i],!automatic[i]);automatic[i]=!automatic[i];}
         if(id==743){gdi_engine::ThermalCurve a,b;if(gdi_engine::get_curve_editor(curve,a,b))gdi_engine::set_curve_editor(curve,a,b,value==1);}
         if(id==744&&apply_curve){gdi_engine::ThermalCurve a,b;if(gdi_engine::get_curve_editor(curve,a,b))apply_curve(a,b);}
-        if(id==726){auto n=gdi_engine::history_menu(range,history.range,false);if(n>0)history.range=n;}
+        if(id==726){
+            menu_open=true;
+            auto n=gdi_engine::history_menu(range,history.range,close_on_blur);
+            menu_open=false;
+            if(n==-1)close_on_blur=!close_on_blur;
+            else if(n>0)history.range=n;
+        }
         sync();InvalidateRect(panel,nullptr,FALSE);}
 };
 }

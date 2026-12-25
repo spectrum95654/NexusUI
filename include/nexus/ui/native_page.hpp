@@ -34,8 +34,7 @@ public:
         panel=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"",WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
             0,px(top),px(618),px(height()),p,nullptr,wc.hInstance,this);
         if(!panel)throw std::runtime_error("Page window");
-        gdi_engine::set_window_theme(panel,dark_ui::dark_mode);
-        gdi_engine::set_container_background(panel,dark_ui::bg);
+        // Inherit the active theme from the notebook, including later theme changes.
     }
     HWND add(gdi_engine::NativeHostKind kind,const wchar_t* text,DWORD style,int x,int y,int w,int h,int id=0) {
         auto c=gdi_engine::create_native_control(0,kind,text,WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|style,
@@ -75,7 +74,16 @@ private:
         if(!s)return DefWindowProcW(h,m,w,l);
         try {
             LRESULT r{};if(s->message(m,w,l,r))return r;
-            if(m==WM_PAINT){gdi_engine::PaintScope p(h);gdi_engine::paint_frame(h,p.dc(),[&](HDC dc){s->paint(dc);});return 0;}
+            if(m==WM_PAINT){
+                gdi_engine::PaintScope p(h);
+                gdi_engine::paint_frame(h,p.dc(),[&](HDC dc){
+                    RECT area{};
+                    GetClientRect(h,&area);
+                    gdi_engine::fill(dc,area,dark_ui::bg);
+                    s->paint(dc);
+                });
+                return 0;
+            }
             if(m==WM_ERASEBKGND)return 1;
             if(m==WM_CTLCOLORSTATIC||m==WM_CTLCOLOREDIT||m==WM_CTLCOLORLISTBOX||m==WM_CTLCOLORBTN)return dark_ui::colors(m,w,l);
             if(m==WM_DRAWITEM && l && s->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l)))return TRUE;

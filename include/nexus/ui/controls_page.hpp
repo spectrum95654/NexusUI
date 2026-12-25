@@ -25,7 +25,22 @@ public:
     std::function<ControlsData(bool)> read;
     std::function<void(int,int)> action;
     std::function<bool(UINT,WPARAM,LPARAM)> event;
-    bool message(UINT m,WPARAM w,LPARAM l,LRESULT&r)override {if(event&&event(m,w,l)){refresh();r=0;return true;}return false;}
+    bool message(UINT m,WPARAM w,LPARAM l,LRESULT&r)override {
+        if(m==WM_CTLCOLORSTATIC){
+            auto child=reinterpret_cast<HWND>(l);
+            auto theme=gdi_engine::theme_for_window(panel);
+            auto palette=gdi_engine::thermal_label_palette(dark_ui::dark_mode);
+            COLORREF colors[]={palette.cpu,palette.gpu,palette.system};
+            COLORREF ink=CLR_INVALID;
+            for(unsigned i=0;i<3;++i)if(child==temperatures[i])ink=colors[i];
+            if(child==battery_flow||child==battery_detail||child==battery_rate||
+               child==battery_time||child==audio_format)ink=theme.muted;
+            r=gdi_engine::native_control_colors(m,reinterpret_cast<HDC>(w),child,theme.surface,ink);
+            return true;
+        }
+        if(event&&event(m,w,l)){refresh();r=0;return true;}
+        return false;
+    }
     std::function<void()> devices_action,advanced_audio_action;
     static constexpr int card_top=ControlsView::card_top,slider_y=ControlsView::slider_y,
         combo_y=ControlsView::combo_y,combo2_y=ControlsView::combo2_y,perf_y=ControlsView::perf_y,

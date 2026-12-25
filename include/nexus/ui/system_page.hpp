@@ -104,13 +104,13 @@ private:
         }
     }
     void refresh_battery(){if(!battery_open)return;
-        auto values=battery_read?battery_read():std::vector<std::pair<std::wstring,std::wstring>>{};
-        if(values.size()!=battery_values.size()){
+        auto rows=battery_read?battery_read():std::vector<std::pair<std::wstring,std::wstring>>{};
+        if(rows.size()!=battery_values.size()){
             for(auto h:battery_labels)DestroyWindow(h);battery_labels.clear();
-            for(unsigned i=0;i<values.size();++i){int x=i%2?312:16,y=summary_y()+hardware_height()+42+(i/2)*26;
-                battery_labels.push_back(label(values[i].first.c_str(),x,y,176));
-                battery_labels.push_back(label(values[i].second.c_str(),x+176,y,111,20,SS_RIGHT|SS_ENDELLIPSIS));}}
-        battery_values=std::move(values);for(unsigned i=0;i<battery_values.size();++i){set(battery_labels[2*i],battery_values[i].first);set(battery_labels[2*i+1],battery_values[i].second);}}
+            for(unsigned i=0;i<rows.size();++i){int x=i%2?312:16,y=summary_y()+hardware_height()+42+(i/2)*26;
+                battery_labels.push_back(label(rows[i].first.c_str(),x,y,176));
+                battery_labels.push_back(label(rows[i].second.c_str(),x+176,y,111,20,SS_RIGHT|SS_ENDELLIPSIS));}}
+        battery_values=std::move(rows);for(unsigned i=0;i<battery_values.size();++i){set(battery_labels[2*i],battery_values[i].first);set(battery_labels[2*i+1],battery_values[i].second);}}
     void relayout(){if(!panel)return;int y=summary_y();
         gdi_engine::place(card,px(16),px(y),px(586),px(hardware_height()));y+=hardware_height()+6;
         gdi_engine::place(battery_header,px(16),px(y),px(290),px(30));gdi_engine::place(preferences_header,px(312),px(y),px(290),px(30));

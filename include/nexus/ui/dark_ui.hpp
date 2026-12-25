@@ -5,6 +5,16 @@
 #include <windowsx.h>
 #include <GDIUI.hpp>
 #include <GDITheme.hpp>
+// Some Windows SDK headers change name lookup inside gdi_engine.
+// Keep the Win32 COLORREF byte order without unqualified DWORD casts.
+#pragma push_macro("RGB")
+#undef RGB
+#define RGB(r,g,b) (static_cast<::COLORREF>(static_cast<unsigned char>(r)) | \
+    (static_cast<::COLORREF>(static_cast<unsigned char>(g)) << 8) | \
+    (static_cast<::COLORREF>(static_cast<unsigned char>(b)) << 16))
+#include <GDIList.hpp>
+#include <GDICurve.hpp>
+#pragma pop_macro("RGB")
 #include <GDINativeHost.hpp>
 #include <GDIControls.hpp>
 #include <GDIDropdown.hpp>
