@@ -6,6 +6,7 @@ namespace nexus::ui {
 struct BatteryOsdModel {
     bool connected;
     int percent; // 0..100
+    const wchar_t *source = nullptr; // Optional confirmed adapter type
 };
 
 inline constexpr unsigned battery_osd_duration_ms = 1500;

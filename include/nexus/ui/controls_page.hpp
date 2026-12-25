@@ -5,12 +5,12 @@
 #include <array>
 namespace nexus::ui {
 struct ControlsFeatures {
-    bool wifi=true,bluetooth=true,touchpad=true,microphone=true,taskbar=true,night=true,energy=true;
+    bool wifi=true,bluetooth=true,microphone=true,taskbar=true,night=true,energy=true;
     bool performance=true,temperatures=true;
 };
 struct ControlsData {
     bool radios_busy=false;
-    int battery=-1,brightness=-1,volume=-1,projection=-1,wifi=-1,bluetooth=-1,touchpad=-1,microphone=-1;
+    int battery=-1,brightness=-1,volume=-1,projection=-1,wifi=-1,bluetooth=-1,microphone=-1;
     int taskbar=-1,night=-1,energy=-1,output=-1,input=-1,refresh_rate=-1;
     bool muted=false;
     std::wstring flow=L"—",power_source=L"—",rate=L"—",remaining=L"—",audio_format=L"—";
@@ -58,7 +58,7 @@ public:
     static constexpr int card_top=ControlsView::card_top,slider_y=ControlsView::slider_y,
         combo_y=ControlsView::combo_y,combo2_y=ControlsView::combo2_y,perf_y=ControlsView::perf_y,
         metrics_y=ControlsView::metrics_y,metrics2_y=ControlsView::metrics2_y,temps_y=ControlsView::temps_y;
-    HWND battery{},battery_flow{},battery_detail{},battery_rate{},battery_time{},bar{},wifi{},bt{},touchpad{},mic{},
+    HWND battery{},battery_flow{},battery_detail{},battery_rate{},battery_time{},bar{},wifi{},bt{},mic{},
         taskbar{},night{},energy{},power{},bright_value{},bright{},volume_value{},audio_format{},audio_advanced{},
         mute{},volume{},projection{},output{},frequency{},frequency_loading{},input{},performance{},devices{};
     std::array<HWND,4> metric_values{},metric_bars{};
@@ -66,8 +66,8 @@ public:
     bool expanded=false;
     int height()const override{return expanded?(features.temperatures?temps_y+48:metrics2_y+66):perf_y+42;}
     void create(HWND p,HFONT f,int d){create_host(p,f,d);build_controls(*this);
-        std::array<std::pair<HWND,bool>,7> optional{{{wifi,features.wifi},{bt,features.bluetooth},
-            {touchpad,features.touchpad},{mic,features.microphone},{taskbar,features.taskbar},
+        std::array<std::pair<HWND,bool>,6> optional{{{wifi,features.wifi},{bt,features.bluetooth},
+            {mic,features.microphone},{taskbar,features.taskbar},
             {night,features.night},{energy,features.energy}}};
         for(auto v:optional)ShowWindow(v.first,v.second?SW_SHOW:SW_HIDE);
         ShowWindow(performance,features.performance?SW_SHOW:SW_HIDE);
@@ -102,7 +102,6 @@ public:
         tip(mic,L"Micrófono",data.microphone);
         gdi_engine::set_gdi_engine_tooltip(mute,data.muted?L"Activar sonido":L"Silenciar audio");
         gdi_engine::set_gdi_engine_tooltip(taskbar,data.taskbar==1?L"Mostrar barra de tareas":L"Ocultar barra de tareas");
-        state(touchpad,gdi_engine::Glyph::Count,data.touchpad,data.touchpad==0?gdi_engine::predator_action_icon<dark_ui::PG::OsdTouchpadDisabled>:gdi_engine::predator_action_icon<dark_ui::PG::OsdTouchpadEnabled>);
         state(mic,gdi_engine::Glyph::Count,data.microphone,data.microphone==0?gdi_engine::predator_action_icon<dark_ui::PG::OsdMicMuted>:gdi_engine::predator_action_icon<dark_ui::PG::OsdMicActive>);
         state(taskbar,data.taskbar==1?G::TaskbarHide:G::Taskbar,data.taskbar);state(night,gdi_engine::Glyph::NightLight,data.night);
         state(energy,gdi_engine::Glyph::Leaf,data.energy);state(mute,data.muted?G::VolumeMute:G::Volume,data.volume<0?-1:(data.muted?1:0));

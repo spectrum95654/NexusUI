@@ -76,17 +76,17 @@ struct Demo {
         };
         if(!window.open(instance,L"NexusUI Demo · Simulación"))throw std::runtime_error("Window");
         state.battery=76;state.brightness=60;state.volume=55;state.projection=0;state.wifi=1;state.bluetooth=1;
-        state.touchpad=1;state.microphone=1;state.taskbar=0;state.night=0;state.energy=0;
+        state.microphone=1;state.taskbar=0;state.night=0;state.energy=0;
         state.flow=L"En reposo";state.power_source=L"USB-C PD";state.rate=L"0,0 W";state.remaining=L"—";
         state.audio_format=L"2 canales · 24 bits · 2304 kbps · 48 kHz";
         state.outputs={L"Altavoces (simulados)",L"Auriculares (simulados)"};state.output=0;
         state.inputs={L"Micrófono integrado (simulado)",L"Micrófono USB (simulado)"};state.input=0;
-        controls.features.touchpad=true;controls.features.temperatures=true;
+        controls.features.temperatures=true;
         controls.read=[this](bool expanded){if(expanded){unsigned wave=++tick%20;state.loads={static_cast<int>(20+wave),static_cast<int>(10+wave),30,25};
                 for(unsigned i=0;i<4;++i)state.metrics[i]=std::to_wstring(state.loads[i])+L" %";
                 state.temperatures={std::to_wstring(48+wave/2)+L" °C",std::to_wstring(44+wave/2)+L" °C",L"36 °C"};}return state;};
         controls.action=[this](int id,int value){switch(id){
-            case wifi_id:state.wifi^=1;break;case bt_id:state.bluetooth^=1;break;case touch_id:state.touchpad^=1;break;
+            case wifi_id:state.wifi^=1;break;case bt_id:state.bluetooth^=1;break;
             case mic_id:state.microphone^=1;break;case taskbar_id:state.taskbar^=1;break;case night_id:state.night^=1;break;case energy_id:state.energy^=1;break;
             case brightness_id:state.brightness=value;break;case volume_id:state.volume=value;break;case mute_id:state.muted=!state.muted;break;
             case project_id:state.projection=value;break;case output_id:state.output=value;break;case input_id:state.input=value;break;

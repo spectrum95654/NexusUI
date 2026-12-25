@@ -1,7 +1,7 @@
 #pragma once
 #include "dark_ui.hpp"
 namespace nexus::ui {
-inline constexpr int wifi_id=1101, bt_id=1102, touch_id=1103, mic_id=1104, brightness_id=1105,
+inline constexpr int wifi_id=1101, bt_id=1102, mic_id=1104, brightness_id=1105,
  power_id=1106, project_id=1107, hz_id=1108, volume_id=1109, mute_id=1110,
  output_id=1111, input_id=1112, performance_id=1113, drr_id=1114, devices_id=1115,
  audio_advanced_id=1116, taskbar_id=1117, night_id=1118, energy_id=1119;
@@ -12,7 +12,7 @@ template<class View> void place_performance_buttons(View& v) {
     gdi_engine::place(v.devices,v.px(312),v.px(y),v.px(290),v.px(30));
 }
 template<class View> void build_controls(View& v) {
-        // Approved design: one battery surface with eight icon-only buttons,
+        // Approved design: one battery surface with seven icon-only buttons,
         // two compact display/audio columns, expandable two-by-two performance.
         v.battery = v.label(L"—", 83, 9, 121, 30);
         SendMessageW(v.battery, WM_SETFONT, reinterpret_cast<WPARAM>(v.values), TRUE);
@@ -21,10 +21,8 @@ template<class View> void build_controls(View& v) {
         v.battery_detail = v.label(L"—", 44, 72, 290, 20);
         v.battery_rate = v.label(L"—", 347, 72, 85, 20, SS_RIGHT);
         v.battery_time = v.label(L"—", 440, 72, 150, 20, SS_RIGHT);
-        v.wifi = v.button(L"Wi-Fi", wifi_id, 210, 10, 42, gdi_engine::Glyph::Wifi, nullptr, 42, true);
-        v.bt = v.button(L"Bluetooth", bt_id, 258, 10, 42, gdi_engine::Glyph::Bluetooth, nullptr, 42, true);
-        v.touchpad = v.button(L"Touchpad", touch_id, 306, 10, 42, gdi_engine::Glyph::Count,
-                          gdi_engine::predator_action_icon<dark_ui::PG::OsdTouchpadEnabled>, 42, true);
+        v.wifi = v.button(L"Wi-Fi", wifi_id, 258, 10, 42, gdi_engine::Glyph::Wifi, nullptr, 42, true);
+        v.bt = v.button(L"Bluetooth", bt_id, 306, 10, 42, gdi_engine::Glyph::Bluetooth, nullptr, 42, true);
         v.mic = v.button(L"Micrófono", mic_id, 354, 10, 42, gdi_engine::Glyph::Count,
                      gdi_engine::predator_action_icon<dark_ui::PG::OsdMicActive>, 42, true);
         v.taskbar = v.button(L"Ocultar automáticamente la barra de tareas", taskbar_id, 402, 10, 42,
