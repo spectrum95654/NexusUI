@@ -49,7 +49,7 @@ void PageShell::paint_background(HDC dc) noexcept {
     const HPEN border = CreatePen(PS_SOLID, 1, theme.border);
     const HGDIOBJ old_pen = SelectObject(dc, border);
     const HGDIOBJ old_brush = SelectObject(dc, surface_ ? surface_ : GetStockObject(NULL_BRUSH));
-    
+
     RoundRect(dc, px(5), px(90), r.right - px(5), r.bottom - px(5), px(16), px(16));
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);

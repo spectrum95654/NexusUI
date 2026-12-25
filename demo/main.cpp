@@ -1,14 +1,19 @@
-// Demo de NexusUI: seis páginas con datos simulados, sin hardware.
-#include "nexus/ui/models.hpp"
-#include "nexus/ui/cards.hpp"
-#include "nexus/ui/page_shell.hpp"
-#include "nexus/ui/energy_panel.hpp"
-#include <algorithm>
-#include <string>
-#include <vector>
-
+// Complete simulated composition. No NexusEngine dependency or hardware calls.
+#include "providers.hpp"
+#include <nexus/ui/advanced_audio.hpp>
+#include <nexus/ui/devices_panel.hpp>
+#include <nexus/ui/notebook.hpp>
+#include <nexus/ui/controls_page.hpp>
+#include <nexus/ui/system_page.hpp>
+#include <nexus/ui/profiles_page.hpp>
+#include <nexus/ui/cooling_page.hpp>
+#include <nexus/ui/lighting_page.hpp>
+#include <nexus/ui/energy_panel.hpp>
+#include <commdlg.h>
+#include <fstream>
+#include <filesystem>
 namespace {
-using nexus::ui::Snapshot;
+using namespace nexus::ui;
 using Values=std::array<unsigned,26>;
 inline constexpr Values reference{5, 5,  5, 5,   100, 100, 100, 100, 33, 33, 50, 50, 100,
                                   0, 10, 0, 100, 100, 100, 100, 2,   2,  5,  5,  5,  5};
@@ -32,150 +37,93 @@ inline constexpr const wchar_t *names[] = {L"Predeterminado de Windows",
 
 
 
-class Simulated final : public nexus::ui::DataProvider {
-    Snapshot s{20, 48, 10, 44, 900, 41, 30, 30, 76, 60, 80, true, true, true, 1};
-    int tick = 0;
-
-public:
-    Snapshot read() override {
-        const int wave = ++tick % 20;
-        s.cpu_load = 20 + wave;
-        s.gpu_load = 10 + wave;
-        s.cpu_temp = 48 + wave / 2;
-        s.gpu_temp = 44 + wave / 2;
-        return s;
+struct Demo {
+    ControlsPage controls;
+    ProfilesPage profiles;
+    CoolingPage cooling;
+    LightingPage lighting;
+    SystemPage system;
+    energy::Panel energy;
+    Notebook window;
+    ControlsData state;
+    Values current=reference;
+    energy::Panel::Settings saved{0,{reference,reference}};
+    unsigned tick=0;bool calibration_active=false;
+    void file(bool save){
+        wchar_t path[MAX_PATH]=L"NexusUI_Demo.txt";OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);
+        dialog.hwndOwner=window.handle();dialog.lpstrFilter=L"Configuración de demostración\0*.txt\0\0";
+        dialog.lpstrFile=path;dialog.nMaxFile=MAX_PATH;dialog.lpstrDefExt=L"txt";
+        dialog.Flags=OFN_NOCHANGEDIR|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+        if(!(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog)))return;
+        if(save){std::ofstream out{std::filesystem::path(path)};if(!out)throw std::runtime_error("Export");
+            out<<"NexusUIDemo 1\n"<<state.brightness<<' '<<state.volume<<' '<<profiles.selected_profile<<'\n';
+            for(auto n:current)out<<n<<' ';out<<'\n';if(!out)throw std::runtime_error("Export");}
+        else {std::ifstream in{std::filesystem::path(path)};std::string signature;unsigned version=0,brightness=0,volume=0,profile=0;
+            Values next{};in>>signature>>version>>brightness>>volume>>profile;
+            for(auto &n:next)in>>n;
+            if(!in||signature!="NexusUIDemo"||version!=1||brightness>100||volume>100||profile>4)throw std::runtime_error("Import");
+            for(unsigned i=0;i<26;++i)if(next[i]>(i>=22?5:i>=20?6:100))throw std::runtime_error("Import");
+            state.brightness=brightness;state.volume=volume;profiles.selected_profile=profile;current=next;
+            energy.show(false);if(window.current()==4)energy.show(true);}
     }
-    void set_brightness(int v) override { s.brightness = std::clamp(v, 0, 100); }
-    void set_power_limit(int v) override { s.power_limit_w = std::clamp(v, 35, 140); }
-    void set_fans(int v) override { s.cpu_fan = s.gpu_fan = std::clamp(v, 0, 100); }
-    void set_touchpad(bool v) override { s.touchpad = v; }
-    void set_lighting(bool v) override { s.lighting = v; }
-    void set_profile(int v) override { s.profile = v; }
+    void create(HINSTANCE instance){
+        window.sections={{L"Controles",6},{L"Perfiles",3},{L"Refrigeración",1},{L"Iluminación",0},{L"Energía CPU",4},{L"Sistema",2}};
+        if(!window.open(instance,L"NexusUI Demo · Simulación"))throw std::runtime_error("Window");
+        state.battery=76;state.brightness=60;state.volume=55;state.projection=0;state.wifi=1;state.bluetooth=1;
+        state.touchpad=1;state.microphone=1;state.taskbar=0;state.night=0;state.energy=0;
+        state.flow=L"En reposo";state.power_source=L"USB-C PD";state.rate=L"0,0 W";state.remaining=L"—";
+        state.audio_format=L"2 canales · 24 bits · 2304 kbps · 48 kHz";
+        state.outputs={L"Altavoces (simulados)",L"Auriculares (simulados)"};state.output=0;
+        state.inputs={L"Micrófono integrado (simulado)",L"Micrófono USB (simulado)"};state.input=0;
+        controls.features.touchpad=true;controls.features.temperatures=true;
+        controls.read=[this](bool expanded){if(expanded){unsigned wave=++tick%20;state.loads={static_cast<int>(20+wave),static_cast<int>(10+wave),30,25};
+                for(unsigned i=0;i<4;++i)state.metrics[i]=std::to_wstring(state.loads[i])+L" %";
+                state.temperatures={std::to_wstring(48+wave/2)+L" °C",std::to_wstring(44+wave/2)+L" °C",L"36 °C"};}return state;};
+        controls.action=[this](int id,int value){switch(id){
+            case wifi_id:state.wifi^=1;break;case bt_id:state.bluetooth^=1;break;case touch_id:state.touchpad^=1;break;
+            case mic_id:state.microphone^=1;break;case taskbar_id:state.taskbar^=1;break;case night_id:state.night^=1;break;case energy_id:state.energy^=1;break;
+            case brightness_id:state.brightness=value;break;case volume_id:state.volume=value;break;case mute_id:state.muted=!state.muted;break;
+            case project_id:state.projection=value;break;case output_id:state.output=value;break;case input_id:state.input=value;break;
+            case hz_id:state.frequencies={L"60 Hz",L"120 Hz",L"165 Hz",L"240 Hz"};state.refresh_rate=value<0?3:value;break;
+            case power_id:MessageBoxW(window.handle(),L"En esta demostración las acciones de alimentación se simulan.",L"Alimentación",MB_OK);break;}};
+        controls.devices_action=[this]{simulated::DeviceProvider provider;nexus::ui::devices::show(controls.devices,provider,window.font());};
+        controls.advanced_audio_action=[this]{nexus::ui::advanced_audio::show<simulated::AudioProvider>(controls.audio_advanced,window.font());};
+        controls.create(window.handle(),window.font(),window.dpi());window.attach(0,controls);
+        profiles.create(window.handle(),window.font(),window.dpi());window.attach(1,profiles);
+        cooling.read=[this]{unsigned wave=++tick%20;cooling.temperatures={48+wave/2,44+wave/2,36+wave/4};
+            for(unsigned i=0;i<2;++i){if(cooling.mode_selection==1)cooling.speeds[i]=100;
+                else if(cooling.mode_selection==0)cooling.speeds[i]=40+wave/2;
+                cooling.rpm[i]=cooling.speeds[i]*60;}};
+        cooling.create(window.handle(),window.font(),window.dpi());window.attach(2,cooling);
+        cooling.apply_curve=[this](const auto&,const auto&){SendMessageW(window.handle(),WM_APP+27,0,reinterpret_cast<LPARAM>(L"Curva guardada en la simulación"));};
+        lighting.create(window.handle(),window.font(),window.dpi());window.attach(3,lighting);
+        energy.source.presets=presets;std::copy_n(names,9,energy.source.names.begin());
+        energy.source.load=[this]{return saved;};energy.source.read=[this](bool defaults){return defaults?reference:current;};
+        energy.source.live=[this]{return current;};energy.source.apply=[this](const auto&v,const auto&cfg){current=v;saved=cfg;};
+        energy.create(window.handle(),window.font(),window.dpi(),104);window.attach(4,energy.panel,energy::Panel::height,[this](bool on){energy.show(on);});
+        system.hardware={L"Acer · Predator PHN16-73 · Simulación",L"Intel(R) Core(TM) Ultra 9 275HX",L"24 núcleos · 24 hilos · 8 P-Core / 16 E-Core",
+            L"Caché L1 + L2 + L3: 78,38 MiB total",L"Máx. CPUID: —",24,8,16,
+            {L"32,00 GiB · DDR5 · 6400 MT/s",L"2560 × 1600 · 240 Hz máx.",L"V1.28 · Macan_ARX",L"Windows x64 · Demostración",L"NVIDIA GeForce RTX 5070 Ti Laptop GPU · 12 GiB",L"Intel Graphics · 128 MiB"}};
+        system.options={
+            {L"Modo gráfico (MUX)",{L"Optimus",L"Solo NVIDIA",L"Automático"},2,0,0},
+            {L"Carga USB (equipo apagado)",{L"Desactivado",L"10 %",L"20 %",L"30 %"},0,1,0},
+            {L"Límite de carga al 80 %",{},1,0,36},{L"Overdrive de pantalla",{},1,1,36},
+            {L"Temporizador del teclado",{},1,0,66},{L"Animación de arranque (POST)",{},0,1,66},
+            {L"Bloquear tecla Windows",{},0,0,96}};
+        system.apply_option=[this](unsigned i,int value){system.options[i].value=value;};
+        system.battery_read=[this]{return std::vector<std::pair<std::wstring,std::wstring>>{
+            {L"Nivel de carga",std::to_wstring(state.battery)+L" %"},{L"Salud de la batería",L"98 %"},{L"Desgaste",L"2 %"},{L"Ciclos de carga",L"12"},
+            {L"Temperatura",L"30 °C"},{L"Capacidad de diseño",L"90 Wh"},{L"Capacidad máxima",L"88,2 Wh"},{L"Energía restante",L"67 Wh"},
+            {L"Tensión",L"15,4 V"},{L"Corriente",L"0 mA"},{L"Potencia",L"0 W"},{L"Alimentación",L"USB-C PD"},{L"Fabricante",L"Simulado"},{L"Calibración",calibration_active?L"En curso (simulada)":L"Inactiva"}};};
+        system.calibrate=[this](bool start){calibration_active=start;};
+        system.export_settings=[this]{file(true);};system.import_settings=[this]{file(false);};
+        system.reset_settings=[this]{state.brightness=60;state.volume=55;profiles.selected_profile=2;current=reference;};
+        system.create(window.handle(),window.font(),window.dpi());window.attach(5,system);window.show();
+    }
 };
-
-enum Id { brightness_id = 100, touchpad_id, power_id, fans_id, lighting_id, profile_id };
-const std::vector<std::wstring> profile_names = {L"Eco",L"Silencioso", L"Equilibrado", L"Rendimiento",L"Turbo"};
-
-std::wstring describe(const Snapshot &s, int page) {
-    auto n = [](int v) { return std::to_wstring(v); };
-    switch (page) {
-    case 0: return L"Brillo: " + n(s.brightness) + L" %";
-    case 1: return L"Límite de potencia: " + n(s.power_limit_w) + L" W";
-    case 2:
-        return L"CPU " + n(s.cpu_load) + L" %  " + n(s.cpu_temp) + L" °C\nGPU " + n(s.gpu_load) + L" %  " +
-               n(s.gpu_temp) + L" °C\nVRAM " + n(s.vram_used_mb) + L" MB\nMemoria " + n(s.memory_percent) +
-               L" %\nBatería " + n(s.battery_percent) + (s.on_ac ? L" % (CA)" : L" %");
-    case 3: return L"Perfil activo: " + profile_names[static_cast<std::size_t>(s.profile)];
-    case 4: return L"Ventilador CPU " + n(s.cpu_fan) + L" %\nVentilador GPU " + n(s.gpu_fan) + L" %";
-    default: return s.lighting ? L"Iluminación encendida" : L"Iluminación apagada";
-    }
 }
-}
-
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    Simulated simulated;
-    nexus::ui::DataProvider &data = simulated;
-    nexus::ui::energy::Panel energy;
-    auto current=reference;
-    nexus::ui::energy::Panel::Settings saved{0,{reference,reference}};
-    energy.source.presets=presets;
-    std::copy_n(names,9,energy.source.names.begin());
-    energy.source.load=[&]{return saved;};
-    energy.source.read=[&](bool defaults){return defaults ? reference : current;};
-    energy.source.live=[&]{return current;};
-    energy.source.apply=[&](const auto &v,const auto &cfg){current=v;saved=cfg;};
-    nexus::ui::PageShell shell;
-    shell.icons={6,4,2,3,1,0};
-    shell.dashboard={0,brightness_id,300,301,touchpad_id};
-    shell.battery=[] { return std::wstring(L"76 % · Corriente alterna · Simulación"); };
-    shell.entered=[&](int page){energy.show(page==1);};
-    HWND graph{};
-    int volume=55;
-    shell.text = [&](int page) {
-        auto snapshot=data.read();
-        if(page==4 && graph) {
-            gdi_engine::ThermalCurve cpu,gpu;
-            if(gdi_engine::get_curve_editor(graph,cpu,gpu)) {
-                snapshot.cpu_fan=cpu.interpolate(snapshot.cpu_temp);
-                snapshot.gpu_fan=gpu.interpolate(snapshot.gpu_temp);
-            }
-        }
-        if(page==0) return describe(snapshot,page)+L"    ·    Volumen: "+std::to_wstring(volume)+L" %";
-        return describe(snapshot,page);
-    };
-    bool expanded=true;
-    shell.paint=[&](int id,const DRAWITEMSTRUCT &d) {
-        const auto s=data.read();
-        if(id>=200 && id<205) nexus::ui::profile_tile(d,id-200,s.profile==id-200);
-        if(id==210) {
-            gdi_engine::HardwareSummaryData info{};
-            info.model=L"Equipo de demostración · Datos simulados";
-            info.cpu=L"Intel Core Ultra 9 275HX";
-            info.topology=L"24 núcleos · 8 de rendimiento y 16 de eficiencia";
-            info.cores=24; info.performance_cores=8; info.efficiency_cores=16;
-            info.cache=L"36 MB"; info.frequency=L"3,2 GHz"; info.expanded=expanded;
-            using gdi_engine::Glyph;
-            info.cells={{{Glyph::Memory,L"Memoria RAM",L"32 GB"},{Glyph::Monitor,L"Pantalla",L"2560 × 1600"},
-                         {Glyph::Report,L"BIOS",L"Simulada"},{Glyph::System,L"Sistema operativo",L"Windows 11"},
-                         {Glyph::Graphics,L"Gráficos 1",L"GPU integrada"},{Glyph::Graphics,L"Gráficos 2",L"GPU dedicada"}}};
-            nexus::ui::hardware_card(d,GetDpiForWindow(shell.handle()),shell.font(),info);
-        }
-        if(id==211) {
-            std::array<COLORREF,4> rgb{RGB(185,40,91),RGB(105,81,203),RGB(35,140,174),RGB(57,183,109)};
-            if(!s.lighting) rgb.fill(RGB(8,8,8));
-            nexus::ui::keyboard_preview(d,rgb);
-        }
-    };
-    shell.changed = [&](int id, int value) {
-        if(id==300) volume=value;
-        if(id>=200 && id<205) data.set_profile(id-200);
-        if(id==210) expanded=!expanded;
-        if(id==213 && graph) {
-            gdi_engine::ThermalCurve cpu,gpu;
-            if(gdi_engine::get_curve_editor(graph,cpu,gpu))
-                gdi_engine::set_curve_editor(graph,cpu,gpu,value!=0);
-        }
-        switch (id) {
-        case brightness_id: data.set_brightness(value); break;
-        case touchpad_id: data.set_touchpad(value != 0); break;
-        case power_id: data.set_power_limit(value); break;
-        case fans_id: data.set_fans(value); break;
-        case lighting_id: data.set_lighting(value != 0); break;
-        case profile_id: if (value < 3) data.set_profile(value); break;
-        }
-    };
-    shell.controls_top=[](int p){return p==4?380:265;};
-    if (!shell.open(instance, L"NexusUI Demo (simulada)",
-                    {L"Controles", L"Energía CPU", L"Sistema", L"Perfiles", L"Refrigeración", L"Iluminación"}))
-        return 1;
-    if (!shell.add_slider(0,300,0,100,55) ||
-        !shell.add_dropdown(0,301,{L"Solo pantalla del PC",L"Duplicar",L"Extender",L"Solo segunda pantalla"},0) ||
-        !shell.add_slider(0, brightness_id, 0, 100, 60) || !shell.add_toggle(0, touchpad_id, L"Touchpad", true) ||
-        !shell.card(2,210,L"Equipo",22,244,586,225) ||
-        !shell.card(5,211,L"Teclado",22,148,586,104) ||
-        !shell.add_toggle(4,213,L"Editar curva de GPU",false) || !shell.add_toggle(5, lighting_id, L"Iluminación", true))
-        return 1;
-    for(int i=0;i<5;++i)
-        if(!shell.card(3,200+i,profile_names[i].c_str(),22+i*118,163,114,94)) return 2;
-    gdi_engine::ThermalCurve curve;
-    curve.count=7;
-    curve.points={{{30,40},{40,45},{50,55},{60,70},{70,85},{80,100},{100,100}}};
-    graph=nexus::ui::thermal_editor(shell.handle(),212,shell.font(),curve,curve);
-    if(!graph || !shell.attach(4,212,graph)) return 2;
-    auto px=[&](int n){return MulDiv(n,GetDpiForWindow(shell.handle()),96);};
-    MoveWindow(graph,px(22),px(142),px(586),px(218),TRUE);
-    try {
-        energy.create(shell.handle(),shell.font(),GetDpiForWindow(shell.handle()),100);
-        shell.embed(1,energy.panel);
-    } catch (...) { return 2; }
-    shell.show();
-    MSG message{};
-    while (shell.is_open() && GetMessageW(&message, nullptr, 0, 0) > 0) {
-        if (!shell.translate(message)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    return 0;
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int){
+    SetProcessDPIAware();INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_TAB_CLASSES|ICC_UPDOWN_CLASS};InitCommonControlsEx(&controls);
+    try{Demo demo;demo.create(instance);MSG m{};while(demo.window.is_open()&&GetMessageW(&m,nullptr,0,0)>0){
+        if(!demo.window.translate(m)){TranslateMessage(&m);DispatchMessageW(&m);}}return 0;}catch(...){return 2;}
 }

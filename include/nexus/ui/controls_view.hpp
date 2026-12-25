@@ -10,7 +10,7 @@ struct ControlsView {
                          temps_y = metrics2_y + 52 + gap;
 
 
-    static void paint(HWND h,HDC dc,int dpi,HFONT font,bool expanded,int height,bool full=true) {
+    static void paint(HWND h,HDC dc,int dpi,HFONT font,bool expanded,int height,bool full=true,bool temperatures=true) {
                     auto p = [&](int n) { return MulDiv(n,dpi,96); };
                     auto theme = gdi_engine::theme_for_window(h);
                     auto rect = [&](int a, int b, int c, int d) { return RECT{p(a), p(b), p(c), p(d)}; };
@@ -52,6 +52,7 @@ struct ControlsView {
                         text(L"GPU", rect(339, metrics_y, 438, metrics_y + 22));
                         text(L"RAM", rect(53, metrics2_y, 150, metrics2_y + 22));
                         text(L"VRAM", rect(339, metrics2_y, 438, metrics2_y + 22));
+                        if(temperatures) {
                         gdi_engine::fill(dc, rect(29, temps_y - gap - 1, 588, temps_y - gap), theme.border);
                         glyph(39, temps_y + 12, gdi_engine::Glyph::Temperature,
                               gdi_engine::thermal_icon_palette.cpu);
@@ -59,6 +60,7 @@ struct ControlsView {
                               gdi_engine::thermal_icon_palette.gpu);
                         glyph(419, temps_y + 12, gdi_engine::Glyph::Temperature,
                               gdi_engine::thermal_icon_palette.system);
+                        }
                     }
 
     }
